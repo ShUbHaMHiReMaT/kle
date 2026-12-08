@@ -26,7 +26,7 @@ const SCHEMA = {
   Records:   ['key', 'teamId', 'stageId', 'sectionId', 'owner', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'version', 'lockedAt', 'lockedBy', 'signatures', 'd1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'd8'],
   Evidence:  ['id', 'teamId', 'stageId', 'sectionId', 'fileId', 'name', 'mimeType', 'size', 'url', 'caption', 'uploadedBy', 'uploadedAt', 'deleted'],
   Comments:  ['id', 'teamId', 'stageId', 'sectionId', 'authorEmail', 'authorName', 'role', 'text', 'createdAt'],
-  Reviews:   ['id', 'teamId', 'reviewId', 'facultyEmail', 'facultyName', 'gateJson', 'bandsJson', 'lensNotes', 'marks', 'decision', 'comment', 'extraJson', 'createdAt', 'updatedAt'],
+  Reviews:   ['id', 'teamId', 'reviewId', 'facultyEmail', 'facultyName', 'gateJson', 'bandsJson', 'lensNotes', 'marks', 'decision', 'comment', 'extraJson', 'createdAt', 'updatedAt', 'paramsJson'],
   MentorLog: ['id', 'teamId', 'stageId', 'mode', 'userEmail', 'userName', 'role', 'text', 'model', 'createdAt', 'facultyNote', 'noteBy', 'score'],
   Audit:     ['at', 'email', 'role', 'action', 'teamId', 'detail'],
   Announcements: ['id', 'title', 'message', 'audience', 'createdBy', 'createdAt', 'active', 'emailed'],
@@ -485,6 +485,7 @@ function bootstrap_(ctx) {
   return Object.assign(base, {
     user: { email: ctx.email, name: ctx.name, role: ctx.role, roleLabel: ctx.roleLabel || '', teamId: ctx.teamId, via: ctx.via, facultyId: ctx.facultyId },
     themes: THEMES, rubric: RUBRIC, bands: BANDS, reviews: REVIEWS, extraMarks: EXTRA_MARKS, lenses: LENSES,
+    reviewRubrics: REVIEW_RUBRICS, rubricInfo: { total: RUBRIC_TOTAL, reduced: RUBRIC_REDUCED, bands: RUBRIC_BANDS_NOTE, gate: RUBRIC_GATE_NOTE, calibration: RUBRIC_CALIBRATION },
     principles: HANDBOOK_PRINCIPLES,
     stages: stages_(ctx.role === 'admin'),
     announcements: announcementsFor_(ctx),
@@ -605,7 +606,7 @@ function getTeam_(ctx, teamId) {
   const reviews = where_('Reviews', 'teamId', teamId).map(r => ({
     id: r.id, reviewId: r.reviewId, facultyName: r.facultyName, gate: safeJson_(r.gateJson, {}), bands: safeJson_(r.bandsJson, {}),
     lensNotes: r.lensNotes, marks: showMarks ? r.marks : '', decision: r.decision, comment: r.comment,
-    extra: showMarks ? safeJson_(r.extraJson, {}) : {}, updatedAt: r.updatedAt
+    extra: showMarks ? safeJson_(r.extraJson, {}) : {}, params: showMarks ? safeJson_(r.paramsJson, {}) : {}, updatedAt: r.updatedAt
   }));
   const stages = stages_(false);
   const evs = evidence;
@@ -693,7 +694,8 @@ function saveRecord_(ctx, a) {
   const key = recordKey_(team.id, sec.id, owner);
   const existing = one_('Records', 'key', key);
   let data = sanitizeData_(sec, a.data);
-  if (existing && Number(a.version || 0) && Number(existing.version || 0) !== Number(a.version)) {
+  // Opened when the section was empty (version 0) or at an older version → a teammate saved in between.
+  if (existing && Number(existing.version || 0) !== Number(a.version || 0)) {
     throw new Error('CONFLICT: A teammate saved this section after you opened it. Reload the section, then re-apply your changes.');
   }
   if (existing && existing.lockedAt && ctx.role !== 'admin') data = mergeLocked_(sec, recordData_(existing) || {}, data);   // HoD/Admin may edit anything
@@ -846,27 +848,50 @@ function deleteEvidence_(ctx, a) {
 function isGuideOf_(ctx, team) {
   return !!ctx.facultyId && (team.guideId === ctx.facultyId || team.coGuideId === ctx.facultyId);
 }
+/** The department rubric sheet for one theme and review (Rubrics.gs), or null. */
+function rubricFor_(themeId, reviewId) {
+  const t = (typeof REVIEW_RUBRICS !== 'undefined' && REVIEW_RUBRICS[themeId]) || null;
+  return t && t.reviews[reviewId] ? t.reviews[reviewId] : null;
+}
+function extraMax_(themeId, key) {
+  const t = (typeof REVIEW_RUBRICS !== 'undefined' && REVIEW_RUBRICS[themeId]) || null;
+  if (t && t[key]) return Number(t[key].marks);
+  return (EXTRA_MARKS.filter(x => x.id === (key === 'viva' ? 'VIVA' : 'ARTEFACT'))[0] || { marks: 5 }).marks;
+}
 function saveReview_(ctx, a) {
   const team = teamAccess_(ctx, a.teamId, 'review');
   if (ctx.role === 'faculty' && !isGuideOf_(ctx, team)) throw new Error('Only the team\'s guide or co-guide can give marks. Reviewers can view.');
   const rv = REVIEWS.filter(r => r.id === a.reviewId)[0];
   if (!rv) throw new Error('Unknown review.');
-  const marks = a.marks === '' || a.marks === null || a.marks === undefined ? '' : Number(a.marks);
+  const sheet = rubricFor_(team.themeId, rv.id);
+  const params = {};
+  if (sheet && a.params && typeof a.params === 'object') {
+    sheet.params.forEach(p => {
+      const raw = a.params[p.id];
+      if (raw === '' || raw === null || raw === undefined) return;
+      const v = Number(raw);
+      if (isNaN(v) || v < 0 || v > p.marks) throw new Error('Marks for parameter ' + p.id.replace(/^.*P/, 'P') + ' must be between 0 and ' + p.marks + '.');
+      params[p.id] = Math.round(v * 2) / 2;
+    });
+  }
+  let marks = a.marks === '' || a.marks === null || a.marks === undefined ? '' : Number(a.marks);
+  if (Object.keys(params).length) marks = Math.round(Object.keys(params).reduce((n, k) => n + params[k], 0) * 2) / 2;   // review mark = sum of parameter marks
   if (marks !== '' && (isNaN(marks) || marks < 0 || marks > rv.marks)) throw new Error('Marks must be between 0 and ' + rv.marks + '.');
   const decision = ['', 'Cleared', 'Not cleared', 'In progress'].indexOf(a.decision) >= 0 ? a.decision : '';
   const extra = {};
   if (rv.id === 'FINAL') {
     const viva = (a.extra && a.extra.viva) || {};
     extra.viva = {};
-    Object.keys(viva).forEach(k => { const v = viva[k] === '' ? '' : Number(viva[k]); if (v !== '' && (isNaN(v) || v < 0 || v > 10)) throw new Error('Viva marks must be 0–10.'); extra.viva[k] = v; });
+    const vMax = extraMax_(team.themeId, 'viva'), aMax = extraMax_(team.themeId, 'artefact');
+    Object.keys(viva).forEach(k => { const v = viva[k] === '' ? '' : Number(viva[k]); if (v !== '' && (isNaN(v) || v < 0 || v > vMax)) throw new Error('Viva marks must be 0–' + vMax + '.'); extra.viva[k] = v; });
     const art = a.extra && a.extra.artefact !== undefined && a.extra.artefact !== '' ? Number(a.extra.artefact) : '';
-    if (art !== '' && (isNaN(art) || art < 0 || art > 5)) throw new Error('Artefact marks must be 0–5.');
+    if (art !== '' && (isNaN(art) || art < 0 || art > aMax)) throw new Error('Artefact marks must be 0–' + aMax + '.');
     extra.artefact = art;
   }
   const t = now_();
   const row = { teamId: team.id, reviewId: rv.id, facultyEmail: ctx.email, facultyName: ctx.name, gateJson: JSON.stringify(a.gate || {}),
                 bandsJson: JSON.stringify(a.bands || {}), lensNotes: clean_(a.lensNotes, 8000), marks: marks, decision: decision,
-                comment: clean_(a.comment, 8000), extraJson: JSON.stringify(extra), updatedAt: t };
+                comment: clean_(a.comment, 8000), extraJson: JSON.stringify(extra), paramsJson: JSON.stringify(params), updatedAt: t };
   const existing = where_('Reviews', 'teamId', team.id).filter(r => r.reviewId === rv.id)[0];
   if (existing) update_('Reviews', existing._row, row);
   else { row.id = uid_('rv'); row.createdAt = t; insert_('Reviews', row); }
@@ -1163,7 +1188,7 @@ function handbookStageText_(stage, theme) {
   });
   const comp = RUBRIC.filter(r => r.id === stage.rubric)[0];
   if (comp) {
-    L.push('RUBRIC COMPONENT (Handbook Ch.5.3): ' + comp.name + ' — ' + comp.marks + ' marks.');
+    L.push('RUBRIC BAND DESCRIPTORS (Handbook Ch.5.3) for ' + comp.name + ' (quality levels only — marks come from the department review rubric below):');
     L.push('  Exemplary (91–100%): ' + (theme && theme.map[comp.id] ? theme.map[comp.id] : 'all elements complete, traceable and measured.'));
     L.push('  Competent (71–90%): ' + comp.C);
     L.push('  Developing (41–70%): ' + comp.D);
@@ -1171,6 +1196,18 @@ function handbookStageText_(stage, theme) {
   }
   const rv = REVIEWS.filter(r => r.id === stage.review)[0];
   if (rv) L.push('REVIEW GATE (Handbook Ch.7.2) ' + rv.name + ' [' + rv.marks + ' marks, ' + rv.timing + ']: ' + rv.gate.join('; ') + '.');
+  const sheet = theme && rv ? rubricFor_(theme.id, rv.id) : null;
+  if (sheet) {
+    L.push('DEPARTMENT REVIEW RUBRIC (AY 2026–27) for ' + rv.name + ' — theme ' + theme.id + ' (marked out of ' + RUBRIC_TOTAL + ', reduced to ' + RUBRIC_REDUCED + '). Parameters:');
+    sheet.params.forEach((p, i) => L.push('  P' + (i + 1) + ' [' + p.marks + ' marks, PIs ' + p.pis + ']: ' + p.text));
+    if (rv.id === 'FINAL') {
+      const rt = REVIEW_RUBRICS[theme.id];
+      L.push('  Individual viva [' + rt.viva.marks + ' marks]: ' + rt.viva.text);
+      L.push('  Final working artefact [' + rt.artefact.marks + ' marks]: ' + rt.artefact.text);
+    }
+    L.push('  Evidence expected: ' + sheet.evidence);
+    L.push('  ' + RUBRIC_BANDS_NOTE + ' ' + RUBRIC_CALIBRATION);
+  }
   L.push('FIVE LENSES (Handbook Ch.7.3): ' + LENSES.map(l => l.n + '. ' + l.name + ': ' + l.q).join(' '));
   return L.join('\n');
 }
@@ -1218,8 +1255,7 @@ function mentorChat_(ctx, a) {
   const meta = keysMeta_().filter(k => k.id === keyId)[0];
   const model = (own && own.model) || team.model || (meta && meta.model) || s.defaultModel;
   const log = where_('MentorLog', 'teamId', team.id);
-  const today = now_().slice(0, 10);
-  const usedToday = log.filter(m => m.role === 'user' && String(m.createdAt).slice(0, 10) === today).length;
+  const usedToday = aiUsedToday_(team.id);
   if (ctx.role !== 'admin' && !own && usedToday >= Number(s.mentorDailyLimit || 40)) throw new Error('Your team has reached today\'s AI Mentor limit (' + s.mentorDailyLimit + ' messages). Try again tomorrow.');
   const stage = a.stageId ? stageById_(a.stageId) : null;
   const theme = themeById_(team.themeId);
@@ -1258,7 +1294,8 @@ function mentorChat_(ctx, a) {
   const u = { id: uid_('mu'), teamId: team.id, stageId: a.stageId || '', mode: mode, userEmail: ctx.email, userName: ctx.name, role: 'user', text: msg, model: model, createdAt: t };
   const r = { id: uid_('mr'), teamId: team.id, stageId: a.stageId || '', mode: mode, userEmail: ctx.email, userName: 'AI Mentor', role: 'model', text: reply, model: model, createdAt: new Date(Date.now() + 1).toISOString(), score: promptMode === 'quiz_ask' ? '' : parseScore_(reply), phase: promptMode };
   insert_('MentorLog', u); insert_('MentorLog', r);
-  return { user: u, reply: r, phase: promptMode, usedToday: usedToday + 1, limit: s.mentorDailyLimit };
+  const nowUsed = own ? usedToday : aiCharge_(team.id);
+  return { user: u, reply: r, phase: promptMode, usedToday: nowUsed, limit: s.mentorDailyLimit, ownKey: !!own };
 }
 /** Latest reviewer decisions and comments for a team (for the AI Mentor). */
 function reviewFeedbackText_(team) {
@@ -1549,6 +1586,19 @@ function quizCfg_() {
   return { questions: Math.max(3, Math.min(10, Number(s.quizQuestions) || 5)), seconds: Math.max(15, Math.min(300, Number(s.quizSeconds) || 45)), grace: 8, timed: !!s.quizTimed };
 }
 /** Key, model and daily-limit check shared by mentor features. */
+/* Daily AI usage per team: counts only real Gemini calls made with the department/team key
+ * (MCQ marking and calls with a student's own key are free). Day = India date. */
+function aiDay_() { return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10); }
+function aiKey_(teamId) { return 'AIUSE_' + teamId + '_' + aiDay_(); }
+function aiUsedToday_(teamId) { return Number(PROP.getProperty(aiKey_(teamId)) || 0); }
+function aiCharge_(teamId) {
+  const n = aiUsedToday_(teamId);
+  if (!n) {   // first call of the day: drop this team's old daily counters
+    try { const all = PROP.getProperties(); Object.keys(all).forEach(k => { if (k.indexOf('AIUSE_' + teamId + '_') === 0 && k !== aiKey_(teamId)) PROP.deleteProperty(k); }); } catch (e) { /* ignore */ }
+  }
+  PROP.setProperty(aiKey_(teamId), String(n + 1));
+  return n + 1;
+}
 function mentorAccess_(ctx, team) {
   const s = settings_();
   const own = ctx.role === 'student' ? studentKey_(ctx) : null;
@@ -1556,10 +1606,9 @@ function mentorAccess_(ctx, team) {
   if (!rk) throw new Error('AI Mentor is not configured yet. Add your own Gemini API key (AI Mentor → "My Gemini key"), or ask the administrator.');
   const meta = keysMeta_().filter(k => k.id === rk.id)[0];
   const model = (own && own.model) || team.model || (meta && meta.model) || s.defaultModel;
-  const today = now_().slice(0, 10);
-  const used = where_('MentorLog', 'teamId', team.id).filter(m => m.role === 'user' && String(m.createdAt).slice(0, 10) === today).length;
+  const used = aiUsedToday_(team.id);
   if (ctx.role !== 'admin' && !own && used >= Number(s.mentorDailyLimit || 40)) throw new Error('Your team has reached today\'s AI Mentor limit (' + s.mentorDailyLimit + ' messages). Try again tomorrow, or add your own Gemini key.');
-  return { key: rk.key, model: model, used: used, limit: s.mentorDailyLimit };
+  return { key: rk.key, model: model, used: used, limit: s.mentorDailyLimit, own: !!own, charge: () => (own ? used : aiCharge_(team.id)) };
 }
 /** The team's saved entries for ONE stage (team sections + this student's individual sections). */
 function stageRecordsText_(team, stage, ctx) {
@@ -1696,6 +1745,7 @@ function quizStart_(ctx, a) {
     notes ? '\nREFERENCE NOTES FROM THE CORE TEXTBOOKS (use these for the fundamentals):\n' + notes : ''
   ].filter(x => x !== '').join('\n');
   const out = callGemini_(m.key, m.model, sys, [{ role: 'user', parts: [{ text: 'Write the ' + N + ' quiz questions now.' }] }], 0.7, 8192, true);
+  m.charge();
   const ORDER = { inputs: 0, project: 1, book: 2 };
   const qs = ((parseJson_(out).questions) || []).map(x => {
     if (typeof x === 'string') return mcq ? null : { q: plainMath_(clean_(x, 400)), entry: '', kind: 'project', source: '' };
@@ -1830,6 +1880,7 @@ function quizAnswer_(ctx, a) {
     ].filter(x => x !== '').join('\n');
     const userMsg = 'QUESTION: ' + qs[i].q + (qs[i].entry ? '\n(About: ' + qs[i].entry + ')' : '') + (qs[i].source ? '\nSOURCE TEXTBOOK: ' + qs[i].source + (qs[i].ref ? ' (' + qs[i].ref + ')' : '') : '\nSOURCE: ' + sourceLabel_(qs[i], stage)) + '\nSTUDENT ANSWER: ' + (pend.answer || '(no answer — time ran out)');
     const res = parseJson_(callGemini_(m.key, m.model, sys, [{ role: 'user', parts: [{ text: userMsg }] }], 0.3, 8192, true));
+    m.charge();
     mark = Math.round(Number(res.mark));
     if (isNaN(mark)) mark = 0;
     mark = Math.max(0, Math.min(2, mark));

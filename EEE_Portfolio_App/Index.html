@@ -84,6 +84,11 @@
             display: grid; place-items: center; font-weight: 700; font-size: 13px; letter-spacing: .02em; flex: none; box-shadow: 0 4px 14px rgba(181,18,27,.35); }
     .brand-t { font-weight: 650; font-size: 13px; line-height: 1.3; color: #fff; }
     .brand-s { font-size: 11.5px; color: #93a4c6; line-height: 1.3; margin-top: 2px; }
+    /* Default icon size — any icon without a more specific rule stays text-sized (never full width) */
+    svg { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; }
+    .drop svg { width: 26px; height: 26px; display: block; margin: 0 auto 6px; }
+    .card-h > svg { width: 20px; height: 20px; }
+    .badge svg { width: 12px; height: 12px; }
     .nav { padding: 8px 10px 12px; display: flex; flex-direction: column; gap: 2px; }
     .nav-h { font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #6f82a8; padding: 14px 12px 6px; }
     .nav button {

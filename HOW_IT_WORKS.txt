@@ -104,11 +104,25 @@ Only a teacher can unlock it, and the teacher must write why.
 
 REVIEWS AND MARKS
 -----------------
-There are 5 reviews: R1, R2, R3, R4 and Final.
-The teacher ticks boxes, picks a grade and gives marks.
+There are 5 reviews. Each one has its own list of things
+to check (the "rubric sheet" of your theme):
+
+   Review 1  (S1 + S2) ........ 15 marks
+   Review 2  (S3 + S4) ........ 15 marks
+   Review 3  (S5)  ............ 20 marks   <- BIG GATE
+   Review 4  (S6)  ............ 20 marks
+   Review 5  (S7)  ............ 20 marks
+             + your own viva ..  5 marks
+             + working project   5 marks
+   ------------------------------------
+   Total ..................... 100 marks  ->  reduced to 50
+
+The teacher gives marks for each point on the sheet.
+The app adds them up by itself.
 Review 3 is a BIG GATE. If the team does not pass it,
 they cannot go to step S6.
-Total marks = 100.
+You can read your theme's full sheet in Handbook ->
+your theme -> "Review rubric sheet".
 
 
 THE AI MENTOR

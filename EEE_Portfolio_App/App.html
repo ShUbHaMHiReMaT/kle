@@ -675,7 +675,9 @@
     main.appendChild(el('div', { class: 'card', style: { marginBottom: '18px' } }, el('div', { class: 'card-b' },
       el('div', { class: 'row' }, el('span', { class: 'badge brand mono' }, stage.code), el('h2', { style: { flex: 1 } }, stage.title)),
       el('div', { class: 'row small muted', style: { margin: '8px 0 10px' } },
-        el('span', null, '⏱ ', stage.due || '—'), rv ? el('span', null, '· ', rv.name) : null, rub ? el('span', null, '· Rubric: ' + rub.name + ' (' + rub.marks + ')') : null,
+        el('span', null, '⏱ ', stage.due || '—'), rv ? el('span', null, '· ', rv.name) : null,
+        (() => { const sh = rv && ((S.boot.reviewRubrics || {})[S.team.team.themeId] || { reviews: {} }).reviews[rv.id];
+          return sh ? el('span', null, '· Marked in ' + rv.name.split(' — ')[0] + ': ' + sh.params.reduce((n, p) => n + p.marks, 0) + ' marks (' + sh.params.length + ' parameters)') : (rub ? el('span', null, '· Rubric: ' + rub.name) : null); })(),
         (S.team.aiScores || {})[stage.id] ? scoreBadge(S.team.aiScores[stage.id].score) : null),
       el('p', { style: { margin: 0 } }, stage.purpose))));
     const fb = S.team.reviews.filter(r => r.reviewId === stage.review && (r.comment || r.decision))[0];
@@ -993,6 +995,10 @@
     const showMarks = u.role !== 'student' || S.boot.settings.showMarksToStudents;
     const byId = {}; T.reviews.forEach(r => byId[r.reviewId] = r);
     if (!canReview) pane.appendChild(feedbackSummary(byId));
+    const RI = S.boot.rubricInfo || { total: 100, reduced: 50 };
+    const sheetOf = id => { const t = (S.boot.reviewRubrics || {})[T.team.themeId]; return t && t.reviews[id] ? t.reviews[id] : null; };
+    const themeSheet = (S.boot.reviewRubrics || {})[T.team.themeId] || null;
+    const vMax = themeSheet ? themeSheet.viva.marks : 5, aMax = themeSheet ? themeSheet.artefact.marks : 5;
     if (showMarks) {
       const fin = byId.FINAL || {};
       const tbody = el('tbody');
@@ -1000,12 +1006,17 @@
         const parts = S.boot.reviews.map(r => Number((byId[r.id] || {}).marks) || 0);
         const viva = Number(((fin.extra || {}).viva || {})[m.email]) || 0;
         const art = Number((fin.extra || {}).artefact) || 0;
+        const r5 = parts[parts.length - 1] + viva + art;
         const tot = parts.reduce((a, b) => a + b, 0) + viva + art;
-        tbody.appendChild(el('tr', null, el('td', null, m.name, el('div', { class: 'tiny muted' }, m.usn)), parts.map(p => el('td', null, p || '—')), el('td', null, viva || '—'), el('td', null, art || '—'), el('td', null, el('b', null, tot + ' / 100'))));
+        const red = Math.round(tot * RI.reduced / RI.total * 10) / 10;
+        tbody.appendChild(el('tr', null, el('td', null, m.name, el('div', { class: 'tiny muted' }, m.usn)), parts.slice(0, -1).map(p => el('td', null, p || '—')),
+          el('td', null, r5 || '—', el('div', { class: 'tiny muted' }, (parts[parts.length - 1] || 0) + ' + viva ' + (viva || 0) + ' + artefact ' + (art || 0))),
+          el('td', null, el('b', null, tot + ' / ' + RI.total)), el('td', null, el('b', null, red + ' / ' + RI.reduced))));
       });
-      pane.appendChild(el('div', { class: 'card', style: { marginBottom: '18px' } }, el('div', { class: 'card-h' }, el('h3', null, 'Marks summary (Handbook 7.1 — review-wise distribution)')),
-        el('div', { class: 'tbl-wrap', style: { border: 0 } }, el('table', { class: 't' }, el('thead', null, el('tr', null, el('th', null, 'Student'), S.boot.reviews.map(r => el('th', null, (r.id === 'FINAL' ? 'Final' : r.id) + ' /' + r.marks)), el('th', null, 'Viva /10'), el('th', null, 'Artefact /5'), el('th', null, 'Total'))), tbody)),
-        el('div', { class: 'card-b small muted' }, 'Calibration reminder: a team with an impressive artefact whose members cannot independently answer the Five Lenses should not score above 50 / 100.')));
+      const r5Max = (S.boot.reviews.filter(r => r.id === 'FINAL')[0] || { marks: 20 }).marks + vMax + aMax;
+      pane.appendChild(el('div', { class: 'card', style: { marginBottom: '18px' } }, el('div', { class: 'card-h' }, el('h3', { style: { flex: 1 } }, 'Marks summary — department rubric sheet (evaluated for ' + RI.total + ', reduced to ' + RI.reduced + ')')),
+        el('div', { class: 'tbl-wrap', style: { border: 0 } }, el('table', { class: 't' }, el('thead', null, el('tr', null, el('th', null, 'Student'), S.boot.reviews.filter(r => r.id !== 'FINAL').map(r => el('th', null, r.id + ' /' + r.marks)), el('th', null, 'R5 /' + r5Max), el('th', null, 'Total /' + RI.total), el('th', null, 'Reduced /' + RI.reduced))), tbody)),
+        el('div', { class: 'card-b small muted' }, RI.calibration || 'Calibration reminder: a team whose members cannot answer the five reviewer lenses should not exceed 50/100.')));
     }
     S.boot.reviews.forEach(rv => {
       const r = byId[rv.id] || { gate: {}, bands: {}, extra: {} };
@@ -1019,28 +1030,35 @@
       const gateInputs = rv.gate.map((g, i) => el('input', { type: 'checkbox', checked: !!(r.gate || {})[i], disabled: !canReview }));
       b.appendChild(el('h4', null, 'Gate criteria (Handbook 7.2)'));
       b.appendChild(el('div', { style: { margin: '6px 0 14px' } }, rv.gate.map((g, i) => el('label', { class: 'check' }, gateInputs[i], el('span', null, g)))));
-      const bandSel = {};
-      if (true) {
-        b.appendChild(el('h4', null, canReview ? 'Rubric components (Handbook 5.3)' : 'Rubric grades given by your reviewer'));
-        const rows = rv.rubric.map(cid => {
-          const comp = S.boot.rubric.filter(x => x.id === cid)[0];
-          bandSel[cid] = select([{ v: '', l: 'Not yet due' }].concat(S.boot.bands.map(bd => ({ v: bd.id, l: bd.name + ' (' + bd.range + ')' }))), (r.bands || {})[cid] || '', { disabled: !canReview });
-          return el('div', { class: 'info-box', style: { marginBottom: '10px' } },
-            el('div', { class: 'row between' }, el('b', null, comp.name + ' — ' + comp.marks + ' marks'), el('div', { style: { minWidth: '220px' } }, bandSel[cid])),
-            el('details', { style: { marginTop: '6px' } }, el('summary', { class: 'small', style: { cursor: 'pointer', color: 'var(--brand)' } }, 'Band descriptors for ' + (th.short || 'this theme')),
-              el('ul', { class: 'small' }, el('li', null, el('b', null, 'Exemplary: '), th.map[cid] || ''), el('li', null, el('b', null, 'Competent: '), comp.C), el('li', null, el('b', null, 'Developing: '), comp.D), el('li', null, el('b', null, 'Inadequate: '), comp.I))));
-        });
-        add(b, rows);
-      }
+      // Department rubric sheet: one mark box per evaluation parameter (Rubrics.gs)
+      const sheet = sheetOf(rv.id);
+      const paramIn = {};
       const suggest = el('span', { class: 'small muted' });
+      const bandOf = (v, max) => { if (v === '' || v === undefined || v === null || isNaN(v)) return ''; const q = Number(v) / max; return q >= 0.91 ? 'Exemplary' : q >= 0.71 ? 'Competent' : q >= 0.41 ? 'Developing' : 'Inadequate'; };
+      const bandCls = t => t === 'Exemplary' ? 'ok' : t === 'Competent' ? 'brand' : t === 'Developing' ? 'warn' : t ? 'bad' : '';
+      if (sheet && (canReview || showMarks)) {
+        b.appendChild(el('h4', null, canReview ? 'Evaluation parameters — department rubric sheet' : 'Marks per evaluation parameter'));
+        const given = r.params || {};
+        b.appendChild(el('div', { class: 'tbl-wrap', style: { margin: '6px 0 8px' } }, el('table', { class: 't' },
+          el('thead', null, el('tr', null, el('th', null, '#'), el('th', null, 'Evaluation parameter'), el('th', null, 'PIs'), el('th', null, 'Max'), el('th', null, 'Marks'), el('th', null, 'Band'))),
+          el('tbody', null, sheet.params.map((p, i) => {
+            const band = el('span', { class: 'badge' });
+            const inp = el('input', { type: 'number', min: 0, max: p.marks, step: 0.5, value: given[p.id] === undefined ? '' : given[p.id], disabled: !canReview, style: { width: '76px' }, 'aria-label': 'Marks for parameter ' + (i + 1) });
+            const showBand = () => { const t = bandOf(inp.value, p.marks); band.textContent = t || '—'; band.className = 'badge ' + bandCls(t); };
+            inp.addEventListener('input', () => { showBand(); calc(); }); showBand();
+            paramIn[p.id] = inp;
+            return el('tr', null, el('td', { class: 'mono small' }, 'P' + (i + 1)), el('td', { class: 'small selectable', style: { minWidth: '280px' } }, p.text), el('td', { class: 'tiny mono' }, p.pis), el('td', null, p.marks), el('td', null, inp), el('td', null, band));
+          })))));
+        b.appendChild(el('div', { class: 'small muted', style: { marginBottom: '12px' } }, el('b', null, 'Evidence expected: '), sheet.evidence));
+      } else if (!sheet && canReview) b.appendChild(el('div', { class: 'alert warn', style: { marginBottom: '12px' } }, icon('alert'), el('div', null, 'This team has no theme yet, so the department rubric sheet cannot be shown. Set the theme in Administration → Teams, or enter the review total below.')));
       const calc = () => {
-        let num = 0, den = 0;
-        rv.rubric.forEach(cid => { const comp = S.boot.rubric.filter(x => x.id === cid)[0]; const bd = S.boot.bands.filter(x => x.id === bandSel[cid].value)[0]; if (bd) { num += bd.factor * comp.marks; den += comp.marks; } });
-        suggest.textContent = den ? 'Suggested from bands: ' + (Math.round(num / den * rv.marks * 2) / 2) + ' / ' + rv.marks : '';
+        const vals = Object.keys(paramIn).map(k => paramIn[k].value).filter(v => v !== '').map(Number);
+        suggest.textContent = vals.length ? 'Sum of parameters: ' + (Math.round(vals.reduce((x, y) => x + y, 0) * 2) / 2) + ' / ' + rv.marks + (vals.length < Object.keys(paramIn).length ? ' (some parameters not marked yet)' : '') : '';
+        if (vals.length && marks) { marks.value = Math.round(vals.reduce((x, y) => x + y, 0) * 2) / 2; }
       };
-      Object.values(bandSel).forEach(s => s.addEventListener('change', calc)); calc();
       const lens = el('textarea', { value: r.lensNotes || '', disabled: !canReview, rows: 3, placeholder: 'Notes against the Five Lenses: FR · SFD & course · driving calculation · predicted vs measured · failure & root cause' });
-      const marks = el('input', { type: 'number', min: 0, max: rv.marks, step: 0.5, value: r.marks === '' || r.marks === undefined ? '' : r.marks, disabled: !canReview });
+      const marks = el('input', { type: 'number', min: 0, max: rv.marks, step: 0.5, value: r.marks === '' || r.marks === undefined ? '' : r.marks, disabled: !canReview || !!sheet, title: sheet ? 'Worked out from the parameter marks above' : '' });
+      calc();
       const decision = select(['', 'In progress', 'Cleared', 'Not cleared'], r.decision, { disabled: !canReview });
       const comment = el('textarea', { value: r.comment || '', disabled: !canReview, rows: 3, placeholder: 'Feedback to the team' });
       const extraIn = {};
@@ -1048,13 +1066,14 @@
         if (canReview) b.appendChild(field('Five Lenses notes', lens));
         else if (r.lensNotes) b.appendChild(field('Reviewer notes (Five Lenses)', el('div', { class: 'info-box selectable', style: { whiteSpace: 'pre-wrap' } }, r.lensNotes)));
         if (canReview) {
-          b.appendChild(el('div', { class: 'grid g2' }, field('Marks awarded (out of ' + rv.marks + ')', marks, suggest), field('Gate decision', decision, rv.hardGate ? 'Teams cannot record S6/S7 until this gate is "Cleared".' : '')));
+          b.appendChild(el('div', { class: 'grid g2' }, field((sheet ? 'Review total (sum of parameters, out of ' : 'Marks awarded (out of ') + rv.marks + ')', marks, suggest), field('Gate decision', decision, rv.hardGate ? 'Teams cannot record S6/S7 until this gate is "Cleared".' : '')));
           if (rv.id === 'FINAL') {
             extraIn.viva = {};
-            b.appendChild(el('h4', { style: { marginTop: '6px' } }, 'Individual viva (10) and final artefact (5)'));
+            b.appendChild(el('h4', { style: { marginTop: '6px' } }, 'Individual viva (' + vMax + ') and final working artefact (' + aMax + ') — part of Review 5'));
+            if (themeSheet) b.appendChild(el('div', { class: 'small muted', style: { margin: '4px 0' } }, el('div', null, el('b', null, 'Viva: '), themeSheet.viva.text + ' (PIs ' + themeSheet.viva.pis + ')'), el('div', null, el('b', null, 'Artefact: '), themeSheet.artefact.text + ' (PIs ' + themeSheet.artefact.pis + ')')));
             b.appendChild(el('div', { class: 'grid g3', style: { margin: '8px 0 14px' } },
-              T.members.map(m => { extraIn.viva[m.email] = el('input', { type: 'number', min: 0, max: 10, step: 0.5, value: (((r.extra || {}).viva || {})[m.email] === undefined ? '' : r.extra.viva[m.email]) }); return field(m.name + ' — viva /10', extraIn.viva[m.email]); }),
-              field('Final working artefact /5', extraIn.art = el('input', { type: 'number', min: 0, max: 5, step: 0.5, value: (r.extra || {}).artefact === undefined ? '' : r.extra.artefact }))));
+              T.members.map(m => { extraIn.viva[m.email] = el('input', { type: 'number', min: 0, max: vMax, step: 0.5, value: (((r.extra || {}).viva || {})[m.email] === undefined ? '' : r.extra.viva[m.email]) }); return field(m.name + ' — viva /' + vMax, extraIn.viva[m.email]); }),
+              field('Final working artefact /' + aMax, extraIn.art = el('input', { type: 'number', min: 0, max: aMax, step: 0.5, value: (r.extra || {}).artefact === undefined ? '' : r.extra.artefact }))));
           }
           b.appendChild(field('Comment to team', comment));
         } else if (r.comment) b.appendChild(field('Feedback from ' + (r.facultyName || 'guide') + (r.updatedAt ? ' · ' + fmt(r.updatedAt) : ''), el('div', { class: 'alert', style: { whiteSpace: 'pre-wrap', display: 'block' } }, r.comment)));
@@ -1065,7 +1084,8 @@
         const save = el('button', { class: 'btn primary' }, icon('check'), 'Save review');
         save.onclick = async () => {
           const gate = {}; gateInputs.forEach((g, i) => { if (g.checked) gate[i] = true; });
-          const bands = {}; Object.keys(bandSel).forEach(k => { if (bandSel[k].value) bands[k] = bandSel[k].value; });
+          const bands = r.bands || {};
+          const params = {}; Object.keys(paramIn).forEach(k => { if (paramIn[k].value !== '') params[k] = paramIn[k].value; });
           const extra = {};
           if (extraIn.viva) { extra.viva = {}; Object.keys(extraIn.viva).forEach(k => extra.viva[k] = extraIn.viva[k].value); extra.artefact = extraIn.art.value; }
           if (decision.value === 'Cleared' && gateInputs.some(g => !g.checked)) {
@@ -1073,7 +1093,7 @@
           }
           busy(save, true, 'Saving…');
           try {
-            await call('saveReview', { teamId: T.team.id, reviewId: rv.id, gate: gate, bands: bands, lensNotes: lens.value, marks: marks.value, decision: decision.value, comment: comment.value, extra: extra });
+            await call('saveReview', { teamId: T.team.id, reviewId: rv.id, gate: gate, bands: bands, params: params, lensNotes: lens.value, marks: marks.value, decision: decision.value, comment: comment.value, extra: extra });
             await loadTeam(); toast('Review saved.', 'ok'); drawTeam();
           } catch (e) { busy(save, false); toast(e.message, 'bad'); }
         };
@@ -1187,7 +1207,7 @@
         const r = await call('mentorChat', { teamId: T.team.id, stageId: stageSel.value, mode: modeSel.value, message: msg });
         S.mentor.pop(); S.mentor.push(r.user, r.reply);
         if (r.reply.score !== '' && r.reply.score !== undefined) setScore(r.reply.stageId, r.reply.score);
-        usage.textContent = r.usedToday + ' / ' + r.limit + ' team messages today';
+        usage.textContent = r.ownKey ? 'Using your own Gemini key — not counted in the team limit' : r.usedToday + ' / ' + r.limit + ' team AI messages today';
       } catch (e) { S.mentor.pop(); input.value = msg; toast(e.message, 'bad'); }
       busy(send, false); drawLog(); input.focus();
     };
@@ -1221,7 +1241,7 @@
             el('li', null, 'The mentor asks ' + (S.boot.settings.quizQuestions || 5) + ' questions, one at a time: first about what you typed in your ' + stageCode() + ' entries, then about your project, then from the department textbooks. Each question shows where it comes from (e.g. “Textbook: Power Electronics – Hart”).'),
             el('li', null, 'Pick your level — Easy, Medium or Hard — and the type: Written (you type the answer) or MCQ (choose one of four options). Your guide and HoD can see which level and type you chose.'),
             el('li', null, timed ? 'You have ' + (S.boot.settings.quizSeconds || 45) + ' seconds for each question. When time runs out, your answer is sent automatically.' : 'There is no time limit — take your time and think it through.'),
-            el('li', null, 'You can also ask the mentor your own questions — choose “Ask the mentor a question” above, or click “Ask about this answer” after any question.'),
+            el('li', null, 'You can also ask the mentor your own questions — choose “Ask about my project” above, or click “Ask about this answer” after any question.'),
             el('li', null, 'After every answer the mentor tells you what was right or wrong and shows the correct way to answer.'),
             el('li', null, 'At the end you get a score out of 10. Typing only — pasting is disabled. Use the Ω Symbols button for Ω, µ, ≤, √ and other symbols.'))),
         el('div', { class: 'grid g2', style: { gap: '10px' } }, el('div', null, el('div', { class: 'tiny muted', style: { marginBottom: '4px' } }, 'Level'), levelPick), el('div', null, el('div', { class: 'tiny muted', style: { marginBottom: '4px' } }, 'Type'), typePick)),
@@ -1707,6 +1727,25 @@
   /* ==========================================================================
    * 13. Handbook reference
    * ======================================================================== */
+  /** The department review rubric sheet of one theme (Rubrics.gs), shown in the Handbook. */
+  function rubricDetails(themeId) {
+    const rs = (S.boot.reviewRubrics || {})[themeId];
+    if (!rs) return null;
+    const RI = S.boot.rubricInfo || { total: 100, reduced: 50 };
+    const rows = [];
+    S.boot.reviews.forEach(rv => {
+      const sh = rs.reviews[rv.id]; if (!sh) return;
+      rows.push(el('tr', null, el('td', { colspan: 3, style: { background: 'var(--brand-50, #eef3fa)' } }, el('b', null, rv.name), ' — ' + sh.params.reduce((n, p) => n + p.marks, 0) + (rv.id === 'FINAL' ? ' + viva ' + rs.viva.marks + ' + artefact ' + rs.artefact.marks : '') + ' marks')));
+      sh.params.forEach((p, i) => rows.push(el('tr', null, el('td', { class: 'mono tiny' }, 'P' + (i + 1)), el('td', { class: 'small' }, p.text, el('div', { class: 'tiny muted' }, 'PIs ' + p.pis)), el('td', null, p.marks))));
+      if (rv.id === 'FINAL') {
+        rows.push(el('tr', null, el('td', { class: 'mono tiny' }, 'Viva'), el('td', { class: 'small' }, rs.viva.text), el('td', null, rs.viva.marks)));
+        rows.push(el('tr', null, el('td', { class: 'mono tiny' }, 'Artefact'), el('td', { class: 'small' }, rs.artefact.text), el('td', null, rs.artefact.marks)));
+      }
+    });
+    return el('details', { style: { marginTop: '6px' } }, el('summary', { class: 'small', style: { cursor: 'pointer', color: 'var(--brand)' } }, 'Review rubric sheet — ' + RI.total + ' marks, reduced to ' + RI.reduced),
+      el('div', { class: 'tbl-wrap', style: { marginTop: '6px' } }, el('table', { class: 't' }, el('thead', null, el('tr', null, el('th', null, '#'), el('th', null, 'Evaluation parameter'), el('th', null, 'Marks'))), el('tbody', null, rows))),
+      el('p', { class: 'tiny muted' }, (RI.gate || '') + ' ' + (RI.calibration || '')));
+  }
   function viewHandbook() {
     setTitle('Handbook');
     const B = S.boot, c = clear(contentEl);
@@ -1723,11 +1762,13 @@
         el('details', null, el('summary', { class: 'small', style: { cursor: 'pointer', color: 'var(--brand)' } }, 'Courses, SFD blocks & S3 measurements'),
           el('p', { class: 'small', style: { marginTop: '6px' } }, el('b', null, 'Courses: '), t.courses.join(' · ')),
           el('div', { class: 'flow' }, t.sfdBlocks.map((b, i) => [i ? el('span', { class: 'a' }, '→') : null, el('span', { class: 'b' }, b)])),
-          el('ul', { class: 'small', style: { paddingLeft: '18px' } }, t.s3Params.map(p => el('li', null, p.p + ' — ' + p.m)))))))));
+          el('ul', { class: 'small', style: { paddingLeft: '18px' } }, t.s3Params.map(p => el('li', null, p.p + ' — ' + p.m)))),
+        rubricDetails(t.id))))));
     c.appendChild(el('div', { class: 'grid g2' },
       el('div', { class: 'card' }, el('div', { class: 'card-h' }, el('h3', null, 'Reviews, marks & gates (Ch. 7)')), el('div', { class: 'card-b' },
         B.reviews.map(r => el('div', { style: { marginBottom: '12px' } }, el('div', { class: 'row' }, el('b', null, r.name), el('span', { class: 'badge brand' }, r.marks), el('span', { class: 'badge' }, r.timing)), el('ul', { class: 'small', style: { margin: '4px 0', paddingLeft: '18px' } }, r.gate.map(g => el('li', null, g))))),
-        B.extraMarks.map(x => el('div', { class: 'small' }, el('b', null, x.name + ': '), x.marks + ' marks · ' + x.timing)))),
+        B.extraMarks.map(x => el('div', { class: 'small' }, el('b', null, x.name + ': '), x.marks + ' marks · ' + x.timing)),
+        B.rubricInfo ? el('p', { class: 'small', style: { marginTop: '8px' } }, el('b', null, 'Total: '), B.rubricInfo.total + ' marks, reduced to ' + B.rubricInfo.reduced + '. ', B.rubricInfo.bands) : null)),
       el('div', { class: 'card' }, el('div', { class: 'card-h' }, el('h3', null, 'Rubric (Ch. 5) & Five Lenses')), el('div', { class: 'card-b' },
         el('div', { class: 'tbl-wrap' }, el('table', { class: 't' }, el('thead', null, el('tr', null, el('th', null, 'Component'), el('th', null, 'Marks'))), el('tbody', null, B.rubric.map(r => el('tr', null, el('td', null, r.name), el('td', null, r.marks)))))),
         el('div', { style: { marginTop: '14px' } }, B.lenses.map(l => el('div', { class: 'small', style: { marginBottom: '6px' } }, el('b', null, l.n + '. ' + l.name + ' — '), l.q)))))));

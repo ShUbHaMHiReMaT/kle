@@ -36,7 +36,7 @@ var ADMIN_EMAILS = [];
 var HIDDEN_ADMIN_EMAILS = [];
 /* Bump this whenever defaultStages_() changes: the live portfolio structure is
  * refreshed automatically on the next request (saved student records are kept). */
-var STRUCTURE_VERSION = '7';
+var STRUCTURE_VERSION = '8';
 /* ---------------------------------------------------------------------------
  * THEMES (Handbook Ch. 2, 3, 5.2, 6, 8)
  * ------------------------------------------------------------------------- */
@@ -347,7 +347,7 @@ var RUBRIC = [
  * REVIEWS (Handbook 7.1, 7.2) — marks distribution + gate criteria
  * ------------------------------------------------------------------------- */
 var REVIEWS = [
-  { id: 'R1', name: 'Review 1 — S1 Specification & S2 Architecture', marks: 10, timing: 'Weeks 3–4', stages: ['S1', 'S2'], rubric: ['sfd'], debugMin: 0, hardGate: false,
+  { id: 'R1', name: 'Review 1 — S1 Specification & S2 Architecture', marks: 15, timing: 'Weeks 3–4', stages: ['S1', 'S2'], rubric: ['sfd'], debugMin: 0, hardGate: false,
     protects: 'Ensures all FRs are quantified and the SFD with governing equations exists before any component or topology decision is made.',
     gate: ['Artefact-based theme stated with academic subtitle',
            'All S1 FRs quantified with number, unit, and measurement method',
@@ -370,7 +370,7 @@ var REVIEWS = [
            'Predicted step response (rise time, overshoot, settling time) stated and checked against S1 FRs before closed-loop power-on',
            'Closed-loop step-load test captured',
            'Debugging log has minimum two completed cycles, at least one a control-loop or feedback-path failure'] },
-  { id: 'FINAL', name: 'Final Review — S7 Validation & Improvement', marks: 20, timing: 'Week 15', stages: ['S7', 'S7VIVA'], rubric: ['testing', 'artefact', 'viva'], debugMin: 3, hardGate: false,
+  { id: 'FINAL', name: 'Review 5 — S7 Final Validation & Improvement', marks: 20, timing: 'Week 15', stages: ['S7', 'S7VIVA'], rubric: ['testing', 'artefact', 'viva'], debugMin: 3, hardGate: false,
     protects: 'Ensures every FR is verified by measurement with predicted-vs-measured comparison; at least one documented improvement with before-and-after data.',
     gate: ['FR verification table complete — every S1 FR checked by measurement against its quantified target',
            'Minimum one documented improvement after testing with before-and-after measurements',
@@ -379,8 +379,8 @@ var REVIEWS = [
            'Complete documentation package submitted'] }
 ];
 var EXTRA_MARKS = [
-  { id: 'VIVA', name: 'Individual Viva (per student)', marks: 10, timing: 'Week 15' },
-  { id: 'ARTEFACT', name: 'Final Working Artefact', marks: 5, timing: 'Week 15' }
+  { id: 'VIVA', name: 'Individual Viva (per student, part of Review 5)', marks: 5, timing: 'Week 15' },
+  { id: 'ARTEFACT', name: 'Final Working Artefact (part of Review 5)', marks: 5, timing: 'Week 15' }
 ];
 /* Handbook 7.3 — The Reviewer's Five Lenses */
 var LENSES = [
